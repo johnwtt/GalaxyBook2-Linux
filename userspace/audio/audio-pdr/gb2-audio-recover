@@ -1,0 +1,57 @@
+#!/bin/sh
+# Galaxy Book2 (SM-W737): recover the ADSP audio protection domain.
+#
+# If the ADSP booted before the AP-side pd-mapper was reachable, it never
+# starts avs/audio and the APR services never register, so the sound card
+# stays in deferred probe (PipeWire shows only "Dummy Output").
+#
+# The ADSP only asks for its PD map once per boot, but restarting the
+# remoteproc makes it ask again -- by then qcom_pd_mapper is up, so the
+# audio PD and the q6* services come up normally.
+#
+# This is a safety net only: with the modprobe softdep in
+# /etc/modprobe.d/gb2-audio-pdr.conf the services are normally present
+# long before this runs, and the script exits immediately.
+set -u
+
+APR=/sys/bus/aprbus/devices
+STATE=/sys/class/remoteproc/remoteproc0/state
+
+log() { logger -t gb2-audio "$*"; }
+
+services_up() {
+	[ -n "$(ls -A "$APR" 2>/dev/null)" ]
+}
+
+[ -r "$STATE" ] || exit 0
+
+wait_for_services() {
+	i=0
+	while [ "$i" -lt "$1" ]; do
+		services_up && return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# Normal case: the softdep did its job.
+wait_for_services 15 && exit 0
+
+if [ "$(cat "$STATE" 2>/dev/null)" != "running" ]; then
+	log "no APR services and ADSP is not running; not touching it"
+	exit 0
+fi
+
+log "APR services missing, restarting the ADSP to re-request the PD map"
+echo stop > "$STATE" 2>/dev/null || exit 0
+sleep 2
+echo start > "$STATE" 2>/dev/null || log "failed to start the ADSP"
+
+if wait_for_services 15; then
+	log "APR services registered after the ADSP restart"
+else
+	log "APR services still missing; reboot required"
+fi
+
+exit 0

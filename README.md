@@ -2,7 +2,7 @@
 
 Open-source Linux hardware enablement modules, kernel patches, devicetree sources, and userspace daemons for the **Samsung Galaxy Book2 (SM-W737, Qualcomm Snapdragon 850 / SDM850)** running Debian 13 (`6.12.x` arm64).
 
-> **Firmware Notice:** This repository contains **only open-source driver code, patches, devicetree sources, and scripts**. Proprietary firmware blobs (Qualcomm ADSP/CDSP/MPSS/Wi-Fi/Venus/GPU firmware, Egis `egisfp64.mbn`, etc.) are **not** included and must be extracted from your own device's Windows installation.
+> **Firmware Notice:** Most proprietary firmware blobs (Qualcomm CDSP/MPSS/Wi-Fi/Venus/GPU firmware, Egis `egisfp64.mbn`, etc.) are **not** included and must be extracted from your own device's Windows installation. The one exception is the W737 ADSP image under `firmware/`, added for the audio stack; it is proprietary and not covered by the repository license — see `firmware/README.md`.
 
 ## Repository Layout
 
@@ -28,6 +28,9 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 - `galaxybook2-w737.patch` — Consolidated board bring-up patch.
 - `config-6.12.118-gb2fp1` — Reference kernel config for `6.12.118-gb2fp1`.
 
+### `firmware/` — Proprietary Firmware (Audio)
+- `qcom/sdm850/samsung/w737/qcadsp850.mbn` — ADSP image required by `remoteproc-adsp` and the `q6afe`/`q6asm` audio stack. Proprietary Qualcomm/Samsung firmware; provenance, checksum and caveats are in `firmware/README.md`.
+
 ### `kernel/` — Devicetree & Mainline-Style Board Sources
 - `arch/`, `Documentation/`, `drivers/` — Board devicetree and driver sources.
 - `dts/w737.dts`, `dts/trial-usbc.dts`, `dts/w737-vs-trial-usbc.diff` — Baseline board DTS and USB-C `ccdir-gpios` / `snps,dis_u3_susphy_quirk` trial diff.
@@ -36,3 +39,4 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 - `qsee-supplicant/` — Userspace QSEE listener daemon (`qsee-supplicant-egis`) handling RPMB routing, GPFS, and FS callbacks for `egisfp64.mbn`.
 - `libfprint-egistz/` — `libfprint` 1.94.9 driver for Egis ET510 WBF (`egistz.c`, `egistz.h`).
 - `systemd/` & `scripts/` — `gb2-fp.service`, `qsee-supplicant-egis.service`, `fprintd` drop-in, and build/install helpers.
+- `audio/` — ALSA UCM2 profile, WirePlumber rules, SoundWire PM udev rule and the ADSP PD-mapper recovery fix; `install.sh` installs the whole stack and the ADSP firmware.

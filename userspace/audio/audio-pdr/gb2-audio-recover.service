@@ -1,0 +1,14 @@
+[Unit]
+Description=Galaxy Book2: recover ADSP audio protection domain
+Documentation=file:///etc/modprobe.d/gb2-audio-pdr.conf
+After=multi-user.target
+ConditionPathExists=/sys/class/remoteproc/remoteproc0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/gb2-hw/gb2-audio-recover
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target
