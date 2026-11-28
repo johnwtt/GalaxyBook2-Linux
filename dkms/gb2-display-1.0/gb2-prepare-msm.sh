@@ -9,7 +9,12 @@ kv=$1; base=${kv%%+*}; base=${base%%-*}
 tar=/usr/src/linux-source-6.12.tar.xz
 [ -f "$tar" ] || { echo "gb2-display: install linux-source-6.12 ($base) to build msm" >&2; exit 1; }
 sv=$(dpkg-query -W -f '${Version}' linux-source-6.12); sv=${sv%%-*}
-[ "$sv" = "$base" ] || { echo "gb2-display: linux-source-6.12 is $sv, kernel is $base" >&2; exit 1; }
+if [ "$sv" != "$base" ]; then
+	case "$sv:$base" in
+		6.12.*:6.12.*) echo "gb2-display: using linux-source $sv for kernel $base" >&2 ;;
+		*) echo "gb2-display: linux-source-6.12 is $sv, kernel is $base" >&2; exit 1 ;;
+	esac
+fi
 rm -rf drm/msm drm_crtc_internal.h
 mkdir -p drm
 tar -xJf "$tar" -C drm --strip-components=4 linux-source-6.12/drivers/gpu/drm/msm

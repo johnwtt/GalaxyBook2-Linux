@@ -7,7 +7,7 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 ## Repository Layout
 
 ### `dkms/` — Out-of-Tree Kernel Modules (DKMS)
-- `gb2-display-1.0/` — Dual-DSI `ti-sn65dsi86` bridge, `panel-w737` firmware-handoff fallback, and MSM display/gamma patches.
+- `gb2-display-1.0/` — Dual-DSI `ti-sn65dsi86` bridge, 400-step interpolated W737 AUX backlight, `panel-w737` firmware-handoff fallback, and MSM display/gamma patches.
 - `gb2-power-1.0/` — USB-C PD / orientation / mux driver (`usbc/gb2_usbc.c` for S2MM005 + PTN36502 + PTN36043) and battery/charger driver (`charger/gb2-charger.c`).
 - `gb2-audio-1.0/` — WCD934x / SDM845-class audio codec & machine driver patches.
 - `gb2-wifi-1.0/` — `ath10k` WCN3990 Wi-Fi module patches.
