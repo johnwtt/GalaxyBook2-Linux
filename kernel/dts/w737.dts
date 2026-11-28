@@ -8,6 +8,16 @@
 	compatible = "samsung,w737", "qcom,sdm845";
 	chassis-type = "convertible";
 
+	led-vreg {
+		compatible = "regulator-fixed";
+		regulator-name = "gb2-led-vreg";
+		regulator-min-microvolt = <0x325aa0>;
+		regulator-max-microvolt = <0x325aa0>;
+		regulator-always-on;
+		regulator-boot-on;
+		phandle = <0x13f>;
+	};
+
 	native-bridge-refclk {
 		compatible = "fixed-clock";
 		#clock-cells = <0x00>;
@@ -1615,9 +1625,35 @@
 				status = "okay";
 
 				status-led@30 {
-					compatible = "samsung,sam0608";
+					compatible = "kinetic,ktd2026";
 					reg = <0x30>;
 					status = "okay";
+					#address-cells = <0x01>;
+					#size-cells = <0x00>;
+					vin-supply = <0x13f>;
+					vio-supply = <0x13f>;
+
+					multi-led {
+						color = <0x09>;
+						function = "status";
+						#address-cells = <0x01>;
+						#size-cells = <0x00>;
+
+						led@0 {
+							reg = <0x00>;
+							color = <0x01>;
+						};
+
+						led@1 {
+							reg = <0x01>;
+							color = <0x02>;
+						};
+
+						led@2 {
+							reg = <0x02>;
+							color = <0x03>;
+						};
+					};
 				};
 			};
 
