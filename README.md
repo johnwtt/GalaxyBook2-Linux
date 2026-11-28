@@ -36,3 +36,4 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 - `qsee-supplicant/` — Userspace QSEE listener daemon (`qsee-supplicant-egis`) handling RPMB routing, GPFS, and FS callbacks for `egisfp64.mbn`.
 - `libfprint-egistz/` — `libfprint` 1.94.9 driver for Egis ET510 WBF (`egistz.c`, `egistz.h`).
 - `systemd/` & `scripts/` — `gb2-fp.service`, `qsee-supplicant-egis.service`, `fprintd` drop-in, and build/install helpers.
+- `touch/` — Touchscreen power/bind, GENI I2C recovery, Wacom W9013 udev/libwacom data and the `w737-tablet-mode` `SW_TABLET_MODE` daemon.

@@ -1,0 +1,5 @@
+# Hide the unused vendor-defined HID collection of the Wacom W9013 digitizer
+# (input node "w9013 2D1F:005D", no events) from libinput.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", \
+  ATTRS{name}=="w9013 2D1F:005D", ATTRS{name}!="w9013 2D1F:005D Stylus", \
+  ENV{LIBINPUT_IGNORE_DEVICE}="1"

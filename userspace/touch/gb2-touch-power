@@ -1,0 +1,19 @@
+#!/bin/sh
+# Galaxy Book2: power the touchscreen rail (PM8998 GPIO offset 18) and bind
+# the Synaptics i2c-hid device once the rail is up.
+set -u
+base=""
+for c in /sys/class/gpio/gpiochip*; do
+	[ "$(cat $c/label)" = "c440000.spmi:pmic@0:gpio@c000" ] && base=$(cat $c/base)
+done
+[ -n "$base" ] || { echo "gb2-touch-power: PMIC GPIO chip not found" >&2; exit 1; }
+n=$((base + 18))
+[ -d /sys/class/gpio/gpio$n ] || echo $n > /sys/class/gpio/export
+echo high > /sys/class/gpio/gpio$n/direction
+sleep 1
+for i in 1 2 3 4 5 6 7 8; do
+	[ -e /sys/bus/i2c/drivers/i2c_hid_of/11-0020 ] && exit 0
+	echo 11-0020 > /sys/bus/i2c/drivers/i2c_hid_of/bind 2>/dev/null && exit 0
+	sleep 1
+done
+exit 1

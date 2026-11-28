@@ -1,0 +1,13 @@
+[Unit]
+Description=W737 tablet-mode switch (touch -> tablet, keyboard/mouse -> desktop)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/w737-tablet-mode
+Restart=always
+RestartSec=2
+Nice=-5
+IOSchedulingPriority=4
+
+[Install]
+WantedBy=multi-user.target

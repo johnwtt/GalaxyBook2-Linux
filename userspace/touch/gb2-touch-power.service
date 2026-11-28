@@ -1,0 +1,12 @@
+[Unit]
+Description=Galaxy Book2 touchscreen power and bind
+After=sysinit.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/gb2-hw/gb2-touch-power
+
+[Install]
+WantedBy=multi-user.target
