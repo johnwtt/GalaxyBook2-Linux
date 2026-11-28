@@ -1,0 +1,71 @@
+#!/bin/sh
+# Quick status check for the Galaxy Book2 status LED (KTD2026).
+# Usage: sudo gb2-led-check [test]
+#        "test" lights red, green and blue for 2 s each (detaches the kernel
+#        trigger for the duration and restores it afterwards).
+set -e
+
+MULTI=/sys/class/leds/rgb:status
+TRIGGER=$MULTI/trigger
+RUN=/run/gb2-led
+LOCK=$RUN/led.lock
+
+active_trigger() {
+	sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$TRIGGER" 2>/dev/null || true
+}
+
+echo "== module =="
+if [ -d /sys/module/leds_ktd202x ]; then
+	echo "loaded"
+else
+	echo "NOT loaded"
+fi
+
+echo
+echo "== kernel trigger service =="
+if command -v systemctl >/dev/null 2>&1; then
+	systemctl is-active gb2-led-kernel 2>/dev/null || true
+fi
+if [ -e "$LOCK" ]; then
+	if flock -n "$LOCK" true 2>/dev/null; then
+		echo "lock: free"
+	else
+		echo "lock: held by another process"
+	fi
+fi
+
+echo
+echo "== device =="
+if [ -d "$MULTI" ]; then
+	echo "multi-led $MULTI"
+	echo "  trigger:         $(active_trigger)"
+	echo "  multi_intensity: $(cat "$MULTI/multi_intensity" 2>/dev/null)"
+	echo "  brightness:      $(cat "$MULTI/brightness" 2>/dev/null) / $(cat "$MULTI/max_brightness" 2>/dev/null)"
+else
+	echo "  rgb:status not found"
+fi
+
+echo
+echo "== dmesg =="
+dmesg 2>/dev/null | grep -i -E 'ktd202|status-led|888000.i2c' | tail -10 || true
+
+if [ "$1" = test ]; then
+	echo
+	echo "== test R/G/B, 2 s each (kernel trigger detached) =="
+	mkdir -p "$RUN"
+	exec 9>"$LOCK"
+	flock 9
+	saved=$(active_trigger)
+	[ -n "$saved" ] || saved=none
+	[ "$saved" = "none" ] || echo none > "$TRIGGER"
+	for c in "255 0 0" "0 255 0" "0 0 255"; do
+		echo "  $c"
+		echo "$c" > "$MULTI/multi_intensity"
+		echo 255 > "$MULTI/brightness"
+		sleep 2
+	done
+	echo "0 0 0" > "$MULTI/multi_intensity"
+	[ "$saved" = "none" ] || echo "$saved" > "$TRIGGER"
+	exec 9>&-
+	echo "done"
+fi

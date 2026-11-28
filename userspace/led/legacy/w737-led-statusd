@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""
+w737-led-statusd - status LED daemon for Samsung Galaxy Book2 (W737).
+
+Drives the KTD2026 "operating status" LED:
+
+  * charging          -> colour gradient red (0%) .. green (100%)
+  * full              -> steady green
+  * on battery <= 15% -> blinking red (0.5 s on / 0.5 s off)
+  * otherwise         -> off (no indication)
+
+Works both with the mainline multi-led device
+(/sys/class/leds/rgb:status, multi_intensity) and with the fallback
+three-channel layout (w737-led0/1/2).
+
+Interruption protocol
+---------------------
+All writes are serialised with an advisory flock on
+
+    /run/w737-led/led.lock
+
+The daemon takes a non-blocking exclusive lock before every update.  If
+another process holds the lock, the daemon skips the update (the LED is
+left alone).  Once the lock is released the daemon resumes within 0.5 s.
+
+Use /usr/bin/w737-led-claim to take the lock, e.g.:
+
+    w737-led-claim -t 30                    # hold for 30 seconds
+    w737-led-claim w737-led-rainbow 30      # run a program with the lock
+    w737-led-claim sh -c 'echo "192 0 0" > /sys/class/leds/rgb:status/multi_intensity; sleep 10'
+"""
+import colorsys
+import fcntl
+import glob
+import logging
+import os
+import signal
+import sys
+import time
+
+RUN_DIR = "/run/w737-led"
+LOCK_PATH = os.path.join(RUN_DIR, "led.lock")
+
+MULTI = "/sys/class/leds/rgb:status"
+LEGACY = [
+    "/sys/class/leds/w737-led0",
+    "/sys/class/leds/w737-led1",
+    "/sys/class/leds/w737-led2",
+]
+
+POLL = 0.5          # seconds between updates / blink toggles
+BLINK = 0.5         # half-period of the low-battery blink
+LOW_CAP = 15        # blink below/equal this capacity
+BLINK_WHILE_CHARGING = False  # True: critical blink wins over charge gradient
+DEFAULT_MAX = 192   # KTD2026 levels
+
+LOW_RED = (192, 0, 0)
+FULL_GREEN = (0, 192, 0)
+
+log = logging.getLogger("w737-led-statusd")
+
+
+def ensure_run_dir():
+    os.makedirs(RUN_DIR, exist_ok=True)
+    try:
+        os.chmod(RUN_DIR, 0o755)
+    except OSError:
+        pass
+
+
+class Lock:
+    def __init__(self):
+        ensure_run_dir()
+        self.fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+
+    def acquire(self):
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+
+    def release(self):
+        try:
+            fcntl.flock(self.fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+
+
+class StatusLed:
+    def __init__(self):
+        self.kind = None
+        self.max = DEFAULT_MAX
+        self.last = None
+
+    def detect(self):
+        if os.path.exists(os.path.join(MULTI, "brightness")):
+            kind = "multi"
+        elif all(os.path.exists(os.path.join(p, "brightness")) for p in LEGACY):
+            kind = "legacy"
+        else:
+            kind = None
+
+        if kind != self.kind:
+            self.kind = kind
+            self.last = None
+            if kind:
+                base = MULTI if kind == "multi" else LEGACY[0]
+                try:
+                    with open(os.path.join(base, "max_brightness")) as f:
+                        self.max = int(f.read())
+                except (OSError, ValueError):
+                    self.max = DEFAULT_MAX
+                log.info("LED %s detected (max_brightness=%d)", kind, self.max)
+        return kind is not None
+
+    @staticmethod
+    def _write(path, value):
+        with open(path, "w") as f:
+            f.write(str(value))
+
+    def set(self, rgb):
+        if not self.kind:
+            return
+        rgb = tuple(max(0, min(self.max, int(c))) for c in rgb)
+        if rgb == self.last:
+            return
+        if self.kind == "multi":
+            self._write(os.path.join(MULTI, "multi_intensity"),
+                        "%d %d %d" % rgb)
+            self._write(os.path.join(MULTI, "brightness"), self.max)
+        else:
+            for path, value in zip(LEGACY, rgb):
+                self._write(os.path.join(path, "brightness"), value)
+        self.last = rgb
+
+    def off(self):
+        self.set((0, 0, 0))
+
+
+def find_battery():
+    for path in sorted(glob.glob("/sys/class/power_supply/*")):
+        try:
+            with open(os.path.join(path, "type")) as f:
+                if f.read().strip() == "Battery":
+                    return path
+        except OSError:
+            pass
+    return None
+
+
+def read_battery(path):
+    if not path:
+        return "Unknown", 100
+    try:
+        with open(os.path.join(path, "status")) as f:
+            status = f.read().strip()
+        with open(os.path.join(path, "capacity")) as f:
+            capacity = int(f.read())
+        return status, max(0, min(100, capacity))
+    except (OSError, ValueError):
+        return "Unknown", 100
+
+
+def gradient(capacity, peak):
+    """Red (0%) -> yellow (50%) -> green (100%)."""
+    hue = (capacity / 100.0) / 3.0
+    r, g, b = colorsys.hsv_to_rgb(hue, 1.0, 1.0)
+    return (round(r * peak), round(g * peak), round(b * peak))
+
+
+def decide(status, capacity, peak):
+    """Return (colour_or_None, blink, state_name)."""
+    if (capacity <= LOW_CAP
+            and (status != "Charging" or BLINK_WHILE_CHARGING)):
+        return None, True, "low"
+    if status == "Charging":
+        return gradient(capacity, peak), False, "charging"
+    if status == "Full":
+        return FULL_GREEN, False, "full"
+    return (0, 0, 0), False, "off"
+
+
+def main():
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    led = StatusLed()
+    lock = Lock()
+    battery = find_battery()
+    log.info("battery: %s", battery or "not found")
+
+    running = True
+
+    def stop(_signum, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    blink_on = True
+    last_blink = time.monotonic()
+    was_claimed = False
+    last_state = None
+
+    while running:
+        if not led.detect():
+            time.sleep(2)
+            continue
+
+        if not lock.acquire():
+            if not was_claimed:
+                log.info("LED claimed by another process; pausing")
+                was_claimed = True
+                led.last = None
+            time.sleep(POLL)
+            continue
+
+        try:
+            if was_claimed:
+                log.info("LED released; resuming")
+                was_claimed = False
+                led.last = None
+
+            if battery is None or not os.path.exists(battery):
+                battery = find_battery()
+
+            status, capacity = read_battery(battery)
+            now = time.monotonic()
+
+            target, blink, state = decide(status, capacity, led.max)
+            state = (state, capacity)
+
+            if state != last_state:
+                log.info("battery=%s %d%% -> %s", status, capacity, state[0])
+                last_state = state
+
+            if blink:
+                if now - last_blink >= BLINK:
+                    blink_on = not blink_on
+                    last_blink = now
+                led.set(LOW_RED if blink_on else (0, 0, 0))
+            else:
+                blink_on = True
+                led.set(target)
+        finally:
+            lock.release()
+
+        time.sleep(POLL)
+
+    # Stop: turn the LED off, but only if nobody else claimed it.
+    if lock.acquire():
+        try:
+            led.off()
+        finally:
+            lock.release()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

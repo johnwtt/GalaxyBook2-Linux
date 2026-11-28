@@ -1,0 +1,11 @@
+[Unit]
+Description=Galaxy Book2 status LED: hand control to the kernel power-supply trigger
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/gb2-hw/gb2-led-kernel
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
