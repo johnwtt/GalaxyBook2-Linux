@@ -1,0 +1,116 @@
+#!/bin/sh
+# Safely restart the Galaxy Book2 touchscreen's QUP11/GENI I2C controller.
+# This rebinds the host controller; it does not bit-bang SCL/SDA or power-cycle
+# the touchscreen. Run with --apply to perform the operation; default is dry-run.
+set -eu
+
+SYSFS_ROOT=${GB2_SYSFS_ROOT:-/sys}
+CONTROLLER_ID=a8c000.i2c
+CONTROLLER="$SYSFS_ROOT/bus/platform/devices/$CONTROLLER_ID"
+DEVICE_ID=
+CLIENT_ID=
+DRIVER=
+NEED_REBIND=0
+
+die()
+{
+	echo "gb2-i2c-reset: $*" >&2
+	exit 1
+}
+
+usage()
+{
+	echo "Usage: gb2-i2c-reset [--dry-run | --apply]" >&2
+}
+
+MODE=dry-run
+case ${1:---dry-run} in
+	--dry-run) MODE=dry-run ;;
+	--apply) MODE=apply ;;
+	*) usage; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { usage; exit 2; }
+
+[ -d "$CONTROLLER" ] || die "controller $CONTROLLER_ID is not present"
+[ -L "$CONTROLLER/driver" ] || die "controller $CONTROLLER_ID is not bound to a driver"
+DRIVER=$(readlink -f "$CONTROLLER/driver")
+[ "${DRIVER##*/}" = geni_i2c ] || die "unexpected controller driver: ${DRIVER##*/}"
+[ -w "$DRIVER/unbind" ] && [ -w "$DRIVER/bind" ] ||
+	die "GENI driver bind/unbind controls are unavailable"
+
+resolve_client()
+{
+	DEVICE_ID=
+	for adapter in "$SYSFS_ROOT"/bus/i2c/devices/i2c-*; do
+		[ -e "$adapter/device" ] || continue
+		parent=$(readlink -f "$adapter/device")
+		case "$parent" in
+			*/"$CONTROLLER_ID")
+				[ -z "$DEVICE_ID" ] || die "multiple I2C adapters map to $CONTROLLER_ID"
+				DEVICE_ID=${adapter##*/}
+				;;
+		esac
+	done
+	[ -n "$DEVICE_ID" ] || return 1
+	BUS_NUMBER=${DEVICE_ID#i2c-}
+	CLIENT_ID="$BUS_NUMBER-0020"
+	CLIENT="$SYSFS_ROOT/bus/i2c/devices/$CLIENT_ID"
+	[ -e "$CLIENT" ] || return 1
+
+	# Do not reset the controller if another I2C client has appeared on this bus.
+	for client in "$SYSFS_ROOT"/bus/i2c/devices/"$BUS_NUMBER"-*; do
+		[ -e "$client" ] || continue
+		[ "${client##*/}" = "$CLIENT_ID" ] ||			die "unexpected client ${client##*/} on $DEVICE_ID; refusing to reset shared bus"
+	done
+}
+
+# Resolve the Linux bus number from the adapter's device symlink. It may vary
+# between boots (the touchscreen has appeared as both i2c-7 and i2c-11).
+resolve_client || die "no touchscreen client at address 0x20 found for $CONTROLLER_ID"
+
+echo "Touchscreen controller: $CONTROLLER_ID (GENI I2C)"
+echo "Resolved Linux adapter: $DEVICE_ID; touchscreen address: 0x20"
+echo "Action: unbind and rebind only this controller; the kernel will reprobe its client."
+echo "This does not pulse the physical bus lines or power-cycle the touchscreen."
+
+[ "$MODE" = apply ] || {
+	echo "Dry run only. Run with --apply to perform the controller reset."
+	exit 0
+}
+[ "$(id -u)" -eq 0 ] || die "run with root privileges (for example, sudo $0 --apply)"
+
+restore_controller()
+{
+	if [ "$NEED_REBIND" -eq 1 ] && [ ! -L "$CONTROLLER/driver" ]; then
+		echo "gb2-i2c-reset: attempting to restore controller binding" >&2
+		printf '%s\n' "$CONTROLLER_ID" > "$DRIVER/bind" ||			echo "gb2-i2c-reset: WARNING: automatic rebind failed" >&2
+	fi
+}
+trap restore_controller EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+NEED_REBIND=1
+printf '%s\n' "$CONTROLLER_ID" > "$DRIVER/unbind"
+sleep 1
+printf '%s\n' "$CONTROLLER_ID" > "$DRIVER/bind"
+NEED_REBIND=0
+
+# The bus number may be reassigned after the controller is reprobed.
+found=0
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+	if [ -L "$CONTROLLER/driver" ] && resolve_client; then
+		found=1
+		break
+	fi
+	sleep 1
+done
+[ "$found" -eq 1 ] || die "controller/client did not return within 10 seconds"
+
+if [ -L "$CLIENT/driver" ]; then
+	echo "Reset complete: $CLIENT_ID is bound to ${CLIENT}/driver"
+else
+	echo "Controller reset complete, but the touchscreen driver did not bind." >&2
+	exit 1
+fi

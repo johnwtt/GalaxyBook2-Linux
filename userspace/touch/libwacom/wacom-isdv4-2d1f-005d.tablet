@@ -1,0 +1,17 @@
+# Samsung Galaxy Book2 (SM-W737)
+# Sensor Type: EMR (Wacom W9013)
+# Features: Stylus with tilt, hover, side button and eraser
+#
+[Device]
+Name=Wacom W9013
+ModelName=SM-W737
+DeviceMatch=i2c|2d1f|005d
+Class=ISDV4
+Width=253
+Height=168
+IntegratedIn=Display;System
+Styli=@generic-with-eraser;
+
+[Features]
+Stylus=true
+Touch=false
