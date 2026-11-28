@@ -1,0 +1,14 @@
+# Keep the Qualcomm SoundWire controller and its WSA881x slaves runtime-active.
+#
+# swrm_runtime_suspend() calls sdw_bus_prep_clk_stop(). On this platform that
+# broadcast SCP_STAT read can fail with -EIO (SWR CMD error / read FIFO
+# underflow). The failed suspend leaves runtime PM in "error", all SoundWire
+# slaves go UNATTACHED, and every later pm_runtime_get_sync() returns -22, so
+# ASoC cannot open SLIM Playback until reboot.
+#
+# Putting only the parent platform device on is not enough: sdw-master-0-0
+# has its own runtime PM, autosuspends after 3 s and takes the WSA881x amps
+# with it. Keep the whole SoundWire bus (parent, master and slaves) out of
+# runtime suspend. There is no mainline fix for this up to 6.18.
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="wcd934x-soundwire.*", ATTR{power/control}="on"
+ACTION=="add|bind", SUBSYSTEM=="soundwire", ATTR{power/control}="on"
