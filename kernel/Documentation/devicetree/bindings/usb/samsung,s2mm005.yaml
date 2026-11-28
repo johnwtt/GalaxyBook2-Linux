@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/usb/samsung,s2mm005.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung S2MM005 USB Type-C and Power Delivery controller
+
+maintainers:
+  - johnwtt <kiemvm@vnpt.vn>
+
+description:
+  The S2MM005 is a dual-role USB Type-C port controller with an integrated
+  USB Power Delivery policy engine. It performs Type-C detection, power
+  negotiation and DisplayPort alternate mode discovery in its own firmware
+  and reports the resulting state to the host over I2C.
+
+properties:
+  compatible:
+    const: samsung,s2mm005
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+    description:
+      Event line of the controller. When it is not described the host polls
+      the controller's latched status instead.
+
+  wakeup-source: true
+
+  connector:
+    type: object
+    $ref: /schemas/connector/usb-connector.yaml#
+    unevaluatedProperties: false
+    description:
+      The USB-C connector. Port 0 links to the USB 2.0 controller, port 1 to
+      the SuperSpeed PHY acting as orientation switch and, for DisplayPort
+      capable ports, as mode switch.
+
+required:
+  - compatible
+  - reg
+  - connector
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        typec@33 {
+            compatible = "samsung,s2mm005";
+            reg = <0x33>;
+            interrupts-extended = <&tlmm 26 IRQ_TYPE_LEVEL_LOW>;
+
+            connector {
+                compatible = "usb-c-connector";
+                label = "USB-C";
+                power-role = "dual";
+                data-role = "dual";
+                try-power-role = "sink";
+
+                ports {
+                    #address-cells = <1>;
+                    #size-cells = <0>;
+
+                    port@0 {
+                        reg = <0>;
+                        endpoint {
+                            remote-endpoint = <&usb_hs>;
+                        };
+                    };
+
+                    port@1 {
+                        reg = <1>;
+                        endpoint {
+                            remote-endpoint = <&usb_ss>;
+                        };
+                    };
+                };
+            };
+        };
+    };
+...

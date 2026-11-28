@@ -1,0 +1,4 @@
+msm_gpu_trace.h, msm_atomic_trace.h: TRACE_INCLUDE_PATH ../../drivers/gpu/drm/msm -> .
+The upstream path is relative to include/trace/ in a full kernel tree and is
+missing from Debian's headers-only tree (DKMS build failed on 6.12.116).
+"." resolves through ccflags "-I $(src)", as dpu_trace.h already does.

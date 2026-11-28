@@ -1,0 +1,17 @@
+Subject: [PATCH] drm/panel: panel-simple: read bus-format and bpc for panel-dpi
+
+The generic panel-dpi parser derives bus_flags from panel-timing, but leaves
+bus_format and bpc zeroed even when the DT node specifies them. Read the
+standard root-level properties so panel-simple's DPI validation and DRM
+connector metadata reflect the panel description.
+
+--- a/drivers/gpu/drm/panel/panel-simple.c
++++ b/drivers/gpu/drm/panel/panel-simple.c
+@@ -464,5 +464,7 @@ static int panel_dpi_probe(struct device *dev,
+ 	of_property_read_u32(np, "width-mm", &desc->size.width);
+ 	of_property_read_u32(np, "height-mm", &desc->size.height);
++	of_property_read_u32(np, "bus-format", &desc->bus_format);
++	of_property_read_u32(np, "bpc", &desc->bpc);
+
+ 	/* Extract bus_flags from display_timing */
+ 	bus_flags = 0;

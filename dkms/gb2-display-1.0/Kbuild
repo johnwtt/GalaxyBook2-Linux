@@ -1,0 +1,1 @@
+obj-m += drm/msm/ sn65/ panel/

@@ -1,0 +1,30 @@
+# Compiled objects & kernel modules
+*.o
+*.ko
+*.ko.xz
+*.ko.zst
+*.mod
+*.mod.c
+*.order
+*.symvers
+*.cmd
+.tmp_versions/
+
+# Proprietary firmware & binary artifacts
+*.mbn
+*.bin
+*.elf
+*.fw
+*.mdt
+*.b0*
+*.deb
+*.dtb
+*.img
+*.iso
+*.tar.*
+
+# Build outputs & caches
+build/
+build-*/
+__pycache__/
+*.pyc

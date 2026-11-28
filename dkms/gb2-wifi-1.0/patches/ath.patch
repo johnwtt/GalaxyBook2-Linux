@@ -1,0 +1,94 @@
+diff -ru -x Makefile -x Kconfig pristine/drivers/net/wireless/ath/ath10k/snoc.c book2/ath/ath10k/snoc.c
+--- pristine/drivers/net/wireless/ath/ath10k/snoc.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/ath/ath10k/snoc.c	2026-10-30 19:05:25.000000000 +0700
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/bits.h>
+ #include <linux/clk.h>
++#include <linux/io.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -1455,11 +1456,15 @@
+ 	hdr->length = cpu_to_le32(ar->msa.mem_size);
+ 
+ 	if (current_region->len < ar->msa.mem_size) {
+-		memcpy(buf, ar->msa.vaddr, current_region->len);
++		memcpy_fromio(buf,
++			      (const void __iomem __force *)ar->msa.vaddr,
++			      current_region->len);
+ 		ath10k_warn(ar, "msa dump length is less than msa size %x, %x\n",
+ 			    current_region->len, ar->msa.mem_size);
+ 	} else {
+-		memcpy(buf, ar->msa.vaddr, ar->msa.mem_size);
++		memcpy_fromio(buf,
++			      (const void __iomem __force *)ar->msa.vaddr,
++			      ar->msa.mem_size);
+ 	}
+ }
+ 
+diff -ru -x Makefile -x Kconfig pristine/drivers/net/wireless/ath/regd.c book2/ath/regd.c
+--- pristine/drivers/net/wireless/ath/regd.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/ath/regd.c	2026-11-07 07:03:25.000000000 +0700
+@@ -505,6 +505,8 @@
+ 	       reg_initiator_name(request->initiator));
+ }
+ 
++static void gb2_enable_ch12_13(struct wiphy *wiphy);
++
+ void ath_reg_notifier_apply(struct wiphy *wiphy,
+ 			    struct regulatory_request *request,
+ 			    struct ath_regulatory *reg)
+@@ -545,6 +547,8 @@
+ 		ath_reg_dyn_country(wiphy, reg, request);
+ 		break;
+ 	}
++
++	gb2_enable_ch12_13(wiphy);
+ }
+ EXPORT_SYMBOL(ath_reg_notifier_apply);
+ 
+@@ -631,6 +635,35 @@
+ 	return NULL;
+ }
+ 
++
++/*
++ * GB2 (SM-W737) patch: this board's EEPROM carries no country, so the
++ * driver falls back to the US regpair and cfg80211 keeps 2.4 GHz channels
++ * 12 and 13 disabled.  The router in use sits on channel 13, so force the
++ * two channels the EU domain would allow back on.  cfg80211 recomputes the
++ * flags on every regulatory request, hence this is applied from both the
++ * initial setup and the reg notifier.
++ */
++static void gb2_enable_ch12_13(struct wiphy *wiphy)
++{
++	struct ieee80211_channel *chan;
++	int i;
++
++	if (!wiphy->bands[NL80211_BAND_2GHZ])
++		return;
++
++	for (i = 0; i < wiphy->bands[NL80211_BAND_2GHZ]->n_channels; i++) {
++		chan = &wiphy->bands[NL80211_BAND_2GHZ]->channels[i];
++		if (chan->center_freq != 2467 && chan->center_freq != 2472)
++			continue;
++		chan->flags &= ~IEEE80211_CHAN_DISABLED;
++		chan->flags &= ~IEEE80211_CHAN_NO_IR;
++		chan->flags &= ~IEEE80211_CHAN_RADAR;
++		if (chan->max_power < 20)
++			chan->max_power = 20;
++	}
++}
++
+ static int
+ ath_regd_init_wiphy(struct ath_regulatory *reg,
+ 		    struct wiphy *wiphy,
+@@ -662,6 +695,7 @@
+ 	wiphy_apply_custom_regulatory(wiphy, regd);
+ 	ath_reg_apply_radar_flags(wiphy, reg);
+ 	ath_reg_apply_world_flags(wiphy, NL80211_REGDOM_SET_BY_DRIVER, reg);
++	gb2_enable_ch12_13(wiphy);
+ 	return 0;
+ }
+ 

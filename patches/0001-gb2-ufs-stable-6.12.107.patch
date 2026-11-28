@@ -1,0 +1,108 @@
+From: Galaxy Book2 UFS stability workaround
+Subject: [PATCH] ufs: avoid runtime PM and clock gating on SM-W737
+
+Ported from gb2-ufs-stable-1.0 to the Book2's Linux 6.12.107 source tree.
+The hunks apply cleanly to drivers/ufs/{core,host}; module build/ABI
+validation is still required before deployment.
+
+diff --git a/drivers/ufs/host/ufshcd-pltfrm.c b/drivers/ufs/host/ufshcd-pltfrm.c
+index ffe5d1d..cd4f890 100644
+--- a/drivers/ufs/host/ufshcd-pltfrm.c
++++ b/drivers/ufs/host/ufshcd-pltfrm.c
+@@ -21,6 +21,14 @@
+ 
+ #define UFSHCD_DEFAULT_LANES_PER_DIRECTION		2
+ 
++/* GB2 stability fix: keep the UFS controller runtime-PM active, so its
++ * clocks and supplies are never dropped while the system is running.
++ */
++static bool gb2_keep_powered = true;
++module_param_named(gb2_keep_powered, gb2_keep_powered, bool, 0444);
++MODULE_PARM_DESC(gb2_keep_powered,
++		 "Forbid runtime suspend of the UFS controller (GB2 stability fix)");
++
+ static int ufshcd_parse_clock_info(struct ufs_hba *hba)
+ {
+ 	int ret = 0;
+@@ -510,6 +518,8 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
+ 
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
++	if (gb2_keep_powered)
++		pm_runtime_forbid(dev);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+index c8f007f..9841887 100644
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -135,6 +135,29 @@ module_param_cb(uic_cmd_timeout, &uic_cmd_timeout_ops, &uic_cmd_timeout, 0644);
+ MODULE_PARM_DESC(uic_cmd_timeout,
+ 		 "UFS UIC command timeout in milliseconds. Defaults to 500ms. Supported values range from 500ms to 2 seconds inclusively");
+ 
++/*
++ * Samsung Galaxy Book2 (SM-W737N, SDM850) stability fix.
++ *
++ * The UFS link on this board is marginal: clock gating and runtime suspend
++ * cause PHY Adapter / Data Link Layer errors followed by error-handler
++ * resets (host_reset/dev_reset, up to ~16 per minute). A reset silently
++ * drops in-flight writeback: files end up with correct metadata but stale
++ * block contents, and no I/O error is reported to userspace.
++ *
++ * Keeping the controller clocked and powered avoids those link state
++ * transitions. Measured on the device: clkgate_enable=0 together with
++ * power/control=on gives 0 resets in 150 s instead of ~16/min.
++ */
++static bool gb2_no_clk_gating = true;
++module_param_named(gb2_no_clk_gating, gb2_no_clk_gating, bool, 0444);
++MODULE_PARM_DESC(gb2_no_clk_gating,
++		 "Do not gate UFS clocks by default (GB2 stability fix)");
++
++static bool gb2_no_runtime_pm = true;
++module_param_named(gb2_no_runtime_pm, gb2_no_runtime_pm, bool, 0444);
++MODULE_PARM_DESC(gb2_no_runtime_pm,
++		 "Forbid runtime suspend of UFS devices (GB2 stability fix)");
++
+ #define ufshcd_toggle_vreg(_dev, _vreg, _on)				\
+ 	({                                                              \
+		int _ret;                                               \
+@@ -2166,7 +2189,7 @@ static void ufshcd_init_clk_gating(struct ufs_hba *hba)
+ 
+ 	ufshcd_init_clk_gating_sysfs(hba);
+ 
+-	hba->clk_gating.is_enabled = true;
++	hba->clk_gating.is_enabled = !gb2_no_clk_gating;
+ 	hba->clk_gating.is_initialized = true;
+ }
+ 
+@@ -5310,6 +5333,8 @@ static int ufshcd_device_configure(struct scsi_device *sdev,
+ 	 */
+ 	if (is_device_wlun(sdev))
+ 		pm_runtime_get_noresume(&sdev->sdev_gendev);
++	else if (gb2_no_runtime_pm)
++		pm_runtime_forbid(&sdev->sdev_gendev);
+ 	else if (ufshcd_is_rpm_autosuspend_allowed(hba))
+ 		sdev->rpm_autosuspend = 1;
+ 	/*
+@@ -8046,6 +8071,9 @@ static inline void ufshcd_blk_pm_runtime_init(struct scsi_device *sdev)
+		pm_runtime_set_autosuspend_delay(&sdev->sdev_gendev,
+ 						 shost->rpm_autosuspend_delay);
+ 	scsi_autopm_put_device(sdev);
++
++	if (gb2_no_runtime_pm)
++		pm_runtime_forbid(&sdev->sdev_gendev);
+ }
+ 
+ /**
+@@ -10863,7 +10891,10 @@ static int ufshcd_wl_probe(struct device *dev)
+ 	blk_pm_runtime_init(sdev->request_queue, dev);
+ 	pm_runtime_set_autosuspend_delay(dev, 0);
+-	pm_runtime_allow(dev);
++	if (gb2_no_runtime_pm)
++		pm_runtime_forbid(dev);
++	else
++		pm_runtime_allow(dev);
+ 
+ 	return  0;
+ }

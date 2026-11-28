@@ -1,0 +1,116 @@
+diff -ru -x Makefile -x '*.order' -x '*.symvers' pristine/drivers/media/platform/qcom/venus/core.h book2/venus-fix5/core.h
+--- pristine/drivers/media/platform/qcom/venus/core.h	2026-08-28 13:22:18.000000000 +0700
++++ book2/venus-fix5/core.h	2026-11-07 03:54:05.000000000 +0700
+@@ -483,6 +483,10 @@
+ 	const struct venus_format *fmt_cap;
+ 	unsigned int num_input_bufs;
+ 	unsigned int num_output_bufs;
++	/* W737: address of the last queued input buffer, used as the EOS
++	 * empty-buffer address (firmware validates it against the CP range).
++	 */
++	dma_addr_t last_input_addr;
+ 	unsigned int input_buf_size;
+ 	unsigned int output_buf_size;
+ 	unsigned int output2_buf_size;
+diff -ru -x Makefile -x '*.order' -x '*.symvers' pristine/drivers/media/platform/qcom/venus/helpers.c book2/venus-fix5/helpers.c
+--- pristine/drivers/media/platform/qcom/venus/helpers.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/venus-fix5/helpers.c	2026-11-07 03:54:05.000000000 +0700
+@@ -511,6 +511,9 @@
+ 	fdata.flags = 0;
+ 	fdata.clnt_data = vbuf->vb2_buf.index;
+ 
++	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
++		inst->last_input_addr = fdata.device_addr;
++
+ 	if (type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+ 		fdata.buffer_type = HFI_BUFFER_INPUT;
+ 		fdata.filled_len = vb2_get_plane_payload(vb, 0);
+diff -ru -x Makefile -x '*.order' -x '*.symvers' pristine/drivers/media/platform/qcom/venus/hfi_parser.c book2/venus-fix5/hfi_parser.c
+--- pristine/drivers/media/platform/qcom/venus/hfi_parser.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/venus-fix5/hfi_parser.c	2026-11-07 03:54:05.000000000 +0700
+@@ -85,7 +85,7 @@
+ 		type++;
+ 	}
+ 
+-	return sizeof(*mode);
++	return mode->num_entries * sizeof(u32) + sizeof(*mode);
+ }
+ 
+ static void fill_profile_level(struct hfi_plat_caps *cap, const void *data,
+@@ -146,7 +146,7 @@
+ 	for_each_codec(core->caps, ARRAY_SIZE(core->caps), codecs, domain,
+ 		       fill_caps, caps_arr, num_caps);
+ 
+-	return sizeof(*caps);
++	return num_caps * sizeof(*cap) + sizeof(u32);
+ }
+ 
+ static void fill_raw_fmts(struct hfi_plat_caps *cap, const void *fmts,
+@@ -171,7 +171,7 @@
+ 	u32 entries = fmt->format_entries;
+ 	unsigned int i = 0;
+ 	u32 num_planes = 0;
+-	u32 size;
++	u32 size = 2 * sizeof(u32);
+ 
+ 	while (entries) {
+ 		num_planes = pinfo->num_planes;
+@@ -186,6 +186,7 @@
+ 		if (pinfo->num_planes > MAX_PLANES)
+ 			break;
+ 
++		size += sizeof(*constr) * num_planes + 2 * sizeof(u32);
+ 		pinfo = (void *)pinfo + sizeof(*constr) * num_planes +
+ 			2 * sizeof(u32);
+ 		entries--;
+@@ -193,8 +194,6 @@
+ 
+ 	for_each_codec(core->caps, ARRAY_SIZE(core->caps), codecs, domain,
+ 		       fill_raw_fmts, rawfmts, i);
+-	size = fmt->format_entries * (sizeof(*constr) * num_planes + 2 * sizeof(u32))
+-		+ 2 * sizeof(u32);
+ 
+ 	return size;
+ }
+diff -ru -x Makefile -x '*.order' -x '*.symvers' pristine/drivers/media/platform/qcom/venus/vdec.c book2/venus-fix5/vdec.c
+--- pristine/drivers/media/platform/qcom/venus/vdec.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/venus-fix5/vdec.c	2026-11-07 03:54:05.000000000 +0700
+@@ -574,10 +574,17 @@
+ 		 * avoids misapplying this quirk and breaking VP9 decode on SC7280.
+ 		 */
+ 
+-		if (IS_IRIS2(inst->core) && is_fw_rev_or_older(inst->core, 1, 0, 87))
+-			fdata.device_addr = 0;
+-		else
+-			fdata.device_addr = 0xdeadb000;
++		/*
++		 * W737/GB2: Samsung's qcvss850.mbn validates the EOS buffer
++		 * address (IsBufferProtected/vDec_EmptyBuffer):
++		 *  - 0xdeadb000 -> "CP_UNKNOWN, buffer straddles CP & non-CP
++		 *    regions" -> HFI_ERR_SESSION_FATAL;
++		 *  - NULL        -> "buffer lies in Firmware region" -> invalid;
++		 * so send the address of the last real input buffer (a valid,
++		 * mapped, non-CP IOVA) with zero length.
++		 */
++		fdata.device_addr = inst->last_input_addr;
++		fdata.alloc_len = 0x800000;
+ 
+ 		ret = hfi_session_process_buf(inst, &fdata);
+ 
+diff -ru -x Makefile -x '*.order' -x '*.symvers' pristine/drivers/media/platform/qcom/venus/venc.c book2/venus-fix5/venc.c
+--- pristine/drivers/media/platform/qcom/venus/venc.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/venus-fix5/venc.c	2026-11-07 03:54:05.000000000 +0700
+@@ -548,7 +548,12 @@
+ 
+ 		fdata.buffer_type = HFI_BUFFER_INPUT;
+ 		fdata.flags |= HFI_BUFFERFLAG_EOS;
+-		fdata.device_addr = 0xdeadb000;
++		/* W737: firmware validates the EOS address against the CP range;
++		 * 0xdeadb000 is rejected, use a real mapped input buffer address
++		 * and a non-zero alloc_len (see vdec.c).
++		 */
++		fdata.device_addr = inst->last_input_addr;
++		fdata.alloc_len = 0x800000;
+ 
+ 		ret = hfi_session_process_buf(inst, &fdata);
+ 

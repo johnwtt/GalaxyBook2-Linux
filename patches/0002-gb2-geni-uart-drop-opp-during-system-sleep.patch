@@ -1,0 +1,55 @@
+From: Galaxy Book2 sleep bring-up
+Subject: [PATCH] serial: qcom-geni: release Bluetooth UART votes for system sleep
+
+The SM-W737 Bluetooth UART at 898000.serial keeps a CX OPP vote across
+system suspend. Move its interconnect request to ACTIVE_ONLY for system
+sleep, drop the OPP rate after the UART has suspended, and restore both
+before resuming the UART. This changes only the system-sleep callbacks.
+
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -1794,16 +1794,17 @@
+ 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
+ 	struct uart_port *uport = &port->uport;
+ 	struct qcom_geni_private_data *private_data = uport->private_data;
++	int ret;
++
++	geni_icc_set_tag(&port->se, QCOM_ICC_TAG_ACTIVE_ONLY);
++	geni_icc_set_bw(&port->se);
+ 
+-	/*
+-	 * This is done so we can hit the lowest possible state in suspend
+-	 * even with no_console_suspend
+-	 */
+-	if (uart_console(uport)) {
+-		geni_icc_set_tag(&port->se, QCOM_ICC_TAG_ACTIVE_ONLY);
+-		geni_icc_set_bw(&port->se);
++	ret = uart_suspend_port(private_data->drv, uport);
++	if (!ret) {
++		if (port->clk_rate)
++			dev_pm_opp_set_rate(uport->dev, 0);
+ 	}
+-	return uart_suspend_port(private_data->drv, uport);
++	return ret;
+ }
+ 
+ static int qcom_geni_serial_resume(struct device *dev)
+@@ -1813,11 +1814,12 @@
+ 	struct uart_port *uport = &port->uport;
+ 	struct qcom_geni_private_data *private_data = uport->private_data;
+ 
+-	ret = uart_resume_port(private_data->drv, uport);
+-	if (uart_console(uport)) {
+-		geni_icc_set_tag(&port->se, QCOM_ICC_TAG_ALWAYS);
+-		geni_icc_set_bw(&port->se);
+-	}
++	if (port->clk_rate)
++		dev_pm_opp_set_rate(uport->dev, port->clk_rate);
++	geni_icc_set_tag(&port->se, QCOM_ICC_TAG_ALWAYS);
++	geni_icc_set_bw(&port->se);
++
++	ret = uart_resume_port(private_data->drv, uport);
+ 	return ret;
+ }
+ 

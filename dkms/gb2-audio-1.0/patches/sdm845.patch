@@ -1,0 +1,131 @@
+--- pristine/sound/soc/qcom/sdm845.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/kern/sound/soc/qcom/sdm845-audio.c	2026-11-07 02:59:21.000000000 +0700
+@@ -64,6 +64,7 @@
+ 	struct snd_soc_dai *codec_dai;
+ 	struct sdm845_snd_data *pdata = snd_soc_card_get_drvdata(rtd->card);
+ 	u32 rx_ch[SLIM_MAX_RX_PORTS], tx_ch[SLIM_MAX_TX_PORTS];
++	pr_info("DBG slim hw_params entered");
+ 	struct sdw_stream_runtime *sruntime;
+ 	u32 rx_ch_cnt = 0, tx_ch_cnt = 0;
+ 	int ret = 0, i;
+@@ -97,6 +98,45 @@
+ 		}
+ 	}
+ 
++	/*
++	 * Local patch: neither wcd934x nor wsa881x implement .get_channel_map,
++	 * so the loop above never programs the AFE SLIM port and the ADSP
++	 * rejects the port config (EBADPARAM). Fall back to a plain linear
++	 * channel mapping with the channel count from hw_params.
++	 */
++	/* AFE map must match the PCM channel count, not the codec port count */
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++		int ch = params_channels(params);
++
++		if (ch > SLIM_MAX_RX_PORTS)
++			ch = SLIM_MAX_RX_PORTS;
++
++		for (i = 0; i < ch; i++)
++			rx_ch[i] = 144 + i;
++
++		ret = snd_soc_dai_set_channel_map(cpu_dai, 0, NULL, ch, rx_ch);
++		dev_info(rtd->dev, "fallback rx map: ch %d ret %d\n",
++			 ch, ret);
++		if (ret)
++			dev_err(rtd->dev, "failed to set fallback rx map: %d\n",
++				ret);
++	}
++
++	if (!tx_ch_cnt && substream->stream == SNDRV_PCM_STREAM_CAPTURE) {
++		int ch = params_channels(params);
++
++		if (ch > SLIM_MAX_TX_PORTS)
++			ch = SLIM_MAX_TX_PORTS;
++
++		for (i = 0; i < ch; i++)
++			tx_ch[i] = 128 + i;
++
++		ret = snd_soc_dai_set_channel_map(cpu_dai, ch, tx_ch, 0, NULL);
++		if (ret)
++			dev_err(rtd->dev, "failed to set fallback tx map: %d\n",
++				ret);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -193,6 +233,9 @@
+ 	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
+ 	int ret = 0;
+ 
++	dev_info(rtd->dev, "DBG hw_params dai %d stream %d ch %d",
++		 cpu_dai->id, substream->stream, params_channels(params));
++
+ 	switch (cpu_dai->id) {
+ 	case PRIMARY_MI2S_RX:
+ 	case PRIMARY_MI2S_TX:
+@@ -256,6 +299,8 @@
+ 					    140, 141, 142, 143};
+ 	int rval, i;
+ 
++	dev_info(card->dev, "DBG init link '%s' codecs %d", link->name, link->num_codecs);
++
+ 
+ 	if (!pdata->jack_setup) {
+ 		rval = snd_soc_card_jack_new_pins(card, "Headset Jack",
+@@ -302,10 +347,8 @@
+ 
+ 		for_each_rtd_codec_dais(rtd, i, codec_dai) {
+ 			rval = snd_soc_dai_set_channel_map(codec_dai,
+-							  ARRAY_SIZE(tx_ch),
+-							  tx_ch,
+-							  ARRAY_SIZE(rx_ch),
+-							  rx_ch);
++							  2, tx_ch,
++							  2, rx_ch);
+ 			if (rval != 0 && rval != -ENOTSUPP)
+ 				return rval;
+ 
+@@ -476,12 +519,15 @@
+ 
+ static int sdm845_snd_prepare(struct snd_pcm_substream *substream)
+ {
++	pr_info("DBG prepare entered, stream %d", substream->stream);
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 	struct sdw_stream_runtime *sruntime = data->sruntime[cpu_dai->id];
+ 	int ret;
+ 
++	pr_info("DBG prepare: dai %d sruntime %p", cpu_dai->id, sruntime);
++
+ 	if (!sruntime)
+ 		return 0;
+ 
+@@ -515,6 +561,7 @@
+ 
+ static int sdm845_snd_hw_free(struct snd_pcm_substream *substream)
+ {
++	pr_info("DBG hw_free entered");
+ 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+ 	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+@@ -547,8 +594,7 @@
+ 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+ 
+ 	rate->min = rate->max = DEFAULT_SAMPLE_RATE_48K;
+-	channels->min = channels->max = 2;
+-	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
++	/* channels/format left to the FE */
+ 
+ 	return 0;
+ }
+@@ -572,6 +618,8 @@
+ 	int i;
+ 
+ 	for_each_card_prelinks(card, i, link) {
++		dev_info(card->dev, "DBG link %d '%s' no_pcm %d cpu %ps\n", i,
++			 link->name, link->no_pcm, link->cpus ? link->cpus->of_node : NULL);
+ 		if (link->no_pcm == 1) {
+ 			link->ops = &sdm845_be_ops;
+ 			link->be_hw_params_fixup = sdm845_be_hw_params_fixup;

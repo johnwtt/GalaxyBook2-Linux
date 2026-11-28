@@ -1,0 +1,2 @@
+obj-m += qcom_qseecom_tee.o
+qcom_qseecom_tee-y := core.o

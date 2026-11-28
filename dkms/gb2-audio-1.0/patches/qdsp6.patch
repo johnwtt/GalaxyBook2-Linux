@@ -1,0 +1,223 @@
+diff -ru -x Makefile -x '*.order' -x '*.symvers' -x Kconfig pristine/sound/soc/qcom/qdsp6/q6afe.c book2/kern2/sound/soc/qcom/qdsp6/q6afe.c
+--- pristine/sound/soc/qcom/qdsp6/q6afe.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/kern2/sound/soc/qcom/qdsp6/q6afe.c	2026-11-06 21:31:59.000000000 +0700
+@@ -24,6 +24,10 @@
+ #include "q6core.h"
+ #include "q6afe.h"
+ 
++static int slim_dev_id = 0;
++module_param(slim_dev_id, int, 0644);
++MODULE_PARM_DESC(slim_dev_id, "AFE SLIMbus device id");
++
+ /* AFE CMDs */
+ #define AFE_PORT_CMD_DEVICE_START	0x000100E5
+ #define AFE_PORT_CMD_DEVICE_STOP	0x000100E6
+@@ -1241,15 +1245,32 @@
+ {
+ 	union afe_port_config *pcfg = &port->port_cfg;
+ 
++	int i, nch = cfg->num_channels;
++	bool is_tx = port->id & 1;
++	u16 base = is_tx ? 128 : 144;
++
++	/* Local patch: machine driver may leave the channel map empty */
++	if (!nch)
++		nch = 2;
++
+ 	pcfg->slim_cfg.sb_cfg_minor_version = AFE_API_VERSION_SLIMBUS_CONFIG;
++	pcfg->slim_cfg.slimbus_dev_id = slim_dev_id;
+ 	pcfg->slim_cfg.sample_rate = cfg->sample_rate;
+ 	pcfg->slim_cfg.bit_width = cfg->bit_width;
+-	pcfg->slim_cfg.num_channels = cfg->num_channels;
++	pcfg->slim_cfg.num_channels = nch;
+ 	pcfg->slim_cfg.data_format = cfg->data_format;
+-	pcfg->slim_cfg.shared_ch_mapping[0] = cfg->ch_mapping[0];
+-	pcfg->slim_cfg.shared_ch_mapping[1] = cfg->ch_mapping[1];
+-	pcfg->slim_cfg.shared_ch_mapping[2] = cfg->ch_mapping[2];
+-	pcfg->slim_cfg.shared_ch_mapping[3] = cfg->ch_mapping[3];
++	for (i = 0; i < 4; i++)
++		pcfg->slim_cfg.shared_ch_mapping[i] = cfg->ch_mapping[i];
++	if (!cfg->num_channels)
++		for (i = 0; i < 4; i++)
++			pcfg->slim_cfg.shared_ch_mapping[i] =
++				i < nch ? base + i : 0;
++
++	dev_info(port->afe->dev,
++		 "slim cfg v2: dev_id %d rate %d bw %d ch %d fmt %d map %d %d %d %d\n",
++		 pcfg->slim_cfg.slimbus_dev_id, cfg->sample_rate, cfg->bit_width,
++		 cfg->num_channels, cfg->data_format, cfg->ch_mapping[0],
++		 cfg->ch_mapping[1], cfg->ch_mapping[2], cfg->ch_mapping[3]);
+ 
+ }
+ EXPORT_SYMBOL_GPL(q6afe_slim_port_prepare);
+@@ -1483,6 +1504,37 @@
+  *
+  * Return: Will be an negative on packet size on success.
+  */
++struct afe_param_id_cdc_slimbus_slave_cfg {
++	u32 cfg_minor_version;
++	u16 slimbus_dev_id;
++	u8  slave_dev_pgd_la;
++	u8  slave_dev_intfdev_la;
++	u16 bit_width;
++	u16 data_format;
++	u16 num_channels;
++} __packed;
++
++static int q6afe_slim_slave_cfg(struct q6afe_port *port)
++{
++	struct afe_param_id_cdc_slimbus_slave_cfg cfg = {
++		.cfg_minor_version = 1,
++		.slimbus_dev_id = 0,
++		.slave_dev_pgd_la = 0,
++		.slave_dev_intfdev_la = 0,
++		.bit_width = 16,
++		.data_format = 0,
++		.num_channels = 1,
++	};
++	int ret;
++
++	ret = q6afe_port_set_param_v2(port, &cfg,
++				      AFE_PARAM_ID_CDC_SLIMBUS_SLAVE_CFG,
++				      AFE_MODULE_AUDIO_DEV_INTERFACE,
++				      sizeof(cfg));
++	dev_info(port->afe->dev, "slim slave cfg -> %d\n", ret);
++	return ret;
++}
++
+ int q6afe_port_start(struct q6afe_port *port)
+ {
+ 	struct afe_port_cmd_device_start *start;
+@@ -1493,6 +1545,9 @@
+ 	int pkt_size;
+ 	void *p;
+ 
++	if (param_id == AFE_PARAM_ID_SLIMBUS_CONFIG)
++		q6afe_slim_slave_cfg(port);
++
+ 	ret  = q6afe_port_set_param_v2(port, &port->port_cfg, param_id,
+ 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
+ 				       sizeof(port->port_cfg));
+diff -ru -x Makefile -x '*.order' -x '*.symvers' -x Kconfig pristine/sound/soc/qcom/qdsp6/q6apm.c book2/kern2/sound/soc/qcom/qdsp6/q6apm.c
+--- pristine/sound/soc/qcom/qdsp6/q6apm.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/kern2/sound/soc/qcom/qdsp6/q6apm.c	2026-10-30 19:05:25.000000000 +0700
+@@ -203,10 +203,7 @@
+ 	if (!module)
+ 		return -ENODEV;
+ 
+-	audioreach_set_media_format(graph, module, cfg);
+-
+-	return 0;
+-
++	return audioreach_set_media_format(graph, module, cfg);
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_media_format_shmem);
+ 
+@@ -371,6 +368,7 @@
+ 	struct audioreach_sub_graph *sgs;
+ 	struct audioreach_container *container;
+ 	struct audioreach_module *module;
++	int ret;
+ 
+ 	list_for_each_entry(sgs, &info->sg_list, node) {
+ 		list_for_each_entry(container, &sgs->container_list, node) {
+@@ -379,7 +377,9 @@
+ 					(module->module_id == MODULE_ID_RD_SHARED_MEM_EP))
+ 					continue;
+ 
+-				audioreach_set_media_format(graph, module, cfg);
++				ret = audioreach_set_media_format(graph, module, cfg);
++				if (ret)
++					return ret;
+ 			}
+ 		}
+ 	}
+@@ -697,14 +697,17 @@
+ int q6apm_graph_start(struct q6apm_graph *graph)
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+-	int ret = 0;
++	int ret;
+ 
+-	if (ar_graph->start_count == 0)
++	if (ar_graph->start_count == 0) {
+ 		ret = audioreach_graph_mgmt_cmd(ar_graph, APM_CMD_GRAPH_START);
++		if (ret)
++			return ret;
++	}
+ 
+ 	ar_graph->start_count++;
+ 
+-	return ret;
++	return 0;
+ }
+ EXPORT_SYMBOL_GPL(q6apm_graph_start);
+ 
+@@ -712,6 +715,9 @@
+ {
+ 	struct audioreach_graph *ar_graph = graph->ar_graph;
+ 
++	if (ar_graph->start_count == 0)
++		return 0;
++
+ 	if (--ar_graph->start_count > 0)
+ 		return 0;
+ 
+diff -ru -x Makefile -x '*.order' -x '*.symvers' -x Kconfig pristine/sound/soc/qcom/qdsp6/q6asm.c book2/kern2/sound/soc/qcom/qdsp6/q6asm.c
+--- pristine/sound/soc/qcom/qdsp6/q6asm.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/kern2/sound/soc/qcom/qdsp6/q6asm.c	2026-10-30 19:05:25.000000000 +0700
+@@ -654,6 +654,11 @@
+ 				goto done;
+ 			}
+ 			break;
++		case ASM_DATA_CMD_EOS:
++		case ASM_DATA_CMD_READ_V2:
++		case ASM_DATA_CMD_WRITE_V2:
++			/* response as result of close stream */
++			goto done;
+ 		default:
+ 			dev_err(ac->dev, "command[0x%x] not expecting rsp\n",
+ 				result->opcode);
+diff -ru -x Makefile -x '*.order' -x '*.symvers' -x Kconfig pristine/sound/soc/qcom/qdsp6/q6asm-dai.c book2/kern2/sound/soc/qcom/qdsp6/q6asm-dai.c
+--- pristine/sound/soc/qcom/qdsp6/q6asm-dai.c	2026-08-28 13:22:18.000000000 +0700
++++ book2/kern2/sound/soc/qcom/qdsp6/q6asm-dai.c	2026-11-06 22:23:20.000000000 +0700
+@@ -109,13 +109,12 @@
+ 				SNDRV_PCM_INFO_MMAP_VALID |
+ 				SNDRV_PCM_INFO_INTERLEAVED |
+ 				SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME),
+-	.formats =              (SNDRV_PCM_FMTBIT_S16_LE |
+-				SNDRV_PCM_FMTBIT_S24_LE),
+-	.rates =                SNDRV_PCM_RATE_8000_192000,
+-	.rate_min =             8000,
+-	.rate_max =             192000,
++	.formats =              SNDRV_PCM_FMTBIT_S16_LE,
++	.rates =                SNDRV_PCM_RATE_48000,
++	.rate_min =             48000,
++	.rate_max =             48000,
+ 	.channels_min =         1,
+-	.channels_max =         8,
++	.channels_max =         2,
+ 	.buffer_bytes_max =     (PLAYBACK_MAX_NUM_PERIODS *
+ 				PLAYBACK_MAX_PERIOD_SIZE),
+ 	.period_bytes_min =	PLAYBACK_MIN_PERIOD_SIZE,
+@@ -128,17 +127,10 @@
+ #define Q6ASM_FEDAI_DRIVER(num) { \
+ 		.playback = {						\
+ 			.stream_name = "MultiMedia"#num" Playback",	\
+-			.rates = (SNDRV_PCM_RATE_8000_48000 |		\
+-				  SNDRV_PCM_RATE_12000 |		\
+-				  SNDRV_PCM_RATE_24000 |		\
+-				  SNDRV_PCM_RATE_88200 |		\
+-				  SNDRV_PCM_RATE_96000 |		\
+-				  SNDRV_PCM_RATE_176400 |		\
+-				  SNDRV_PCM_RATE_192000),		\
+-			.formats = (SNDRV_PCM_FMTBIT_S16_LE |		\
+-					SNDRV_PCM_FMTBIT_S24_LE),	\
++			.rates = SNDRV_PCM_RATE_48000,			\
++			.formats = SNDRV_PCM_FMTBIT_S16_LE,		\
+ 			.channels_min = 1,				\
+-			.channels_max = 8,				\
++			.channels_max = 2,				\
+ 			.rate_min =     8000,				\
+ 			.rate_max =	192000,				\
+ 		},							\

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/supply/samsung,galaxybook2-charger.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung Galaxy Book2 battery charger
+
+maintainers:
+  - johnwtt <kiemvm@vnpt.vn>
+
+description:
+  The Samsung Galaxy Book2 charges its 2-cell smart battery with a Renesas
+  ISL9238 buck-boost charger. There is no embedded controller, so the host
+  runs the charge policy, reading the battery and the USB-C adapter power
+  supplies.
+
+allOf:
+  - $ref: power-supply.yaml#
+
+properties:
+  compatible:
+    items:
+      - const: samsung,galaxybook2-charger
+      - const: renesas,isl9238
+
+  reg:
+    maxItems: 1
+
+  monitored-battery:
+    description: The smart battery being charged.
+
+  power-supplies:
+    minItems: 1
+    maxItems: 2
+    description: The USB-C ports the adapter can be connected to.
+
+required:
+  - compatible
+  - reg
+  - monitored-battery
+  - power-supplies
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    i2c {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        charger@9 {
+            compatible = "samsung,galaxybook2-charger", "renesas,isl9238";
+            reg = <0x9>;
+            monitored-battery = <&battery>;
+            power-supplies = <&typec0>;
+        };
+
+        battery: battery@b {
+            compatible = "sbs,sbs-battery";
+            reg = <0xb>;
+        };
+
+        typec0: typec@33 {
+            compatible = "samsung,s2mm005";
+            reg = <0x33>;
+
+            connector {
+                compatible = "usb-c-connector";
+                power-role = "dual";
+                data-role = "dual";
+            };
+        };
+    };
+...

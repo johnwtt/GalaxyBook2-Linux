@@ -1,0 +1,11 @@
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -127,6 +127,8 @@
+         [ 'drivers/egis0570.c' ],
+     'egismoc' :
+         [ 'drivers/egismoc/egismoc.c' ],
++    'egistz' :
++        [ 'drivers/egistz/egistz.c' ],
+     'vfs0050' :
+         [ 'drivers/vfs0050.c' ],
+     'elan' :

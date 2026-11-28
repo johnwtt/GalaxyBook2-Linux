@@ -1,0 +1,14 @@
+[Unit]
+Description=QSEE listener supplicant for the Egis fingerprint TA
+After=systemd-modules-load.service
+Before=fprintd.service
+
+[Service]
+ExecStart=/usr/local/sbin/qsee-supplicant-egis /var/lib/qsee-supplicant/egis
+Restart=always
+RestartSec=1
+StateDirectory=qsee-supplicant
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

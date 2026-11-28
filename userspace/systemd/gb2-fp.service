@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the Egis ET510 (QSEE) fingerprint stack
+After=systemd-modules-load.service
+Before=graphical.target fprintd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gb2-fp-start.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
