@@ -1,0 +1,51 @@
+#!/bin/sh
+# Hand the Galaxy Book2 status LED to the kernel power-supply LED trigger.
+#
+# The trigger does the actual indication in the kernel:
+#   charging -> orange, full -> green, otherwise -> off.
+# Run once at boot by gb2-led-kernel.service; userspace is not involved
+# afterwards.
+set -e
+
+LED=/sys/class/leds/rgb:status
+RUN=/run/gb2-led
+LOCK=$RUN/led.lock
+
+# find the battery power supply (sbs-7-000b on this board)
+BAT=
+for p in /sys/class/power_supply/*; do
+	[ -e "$p/type" ] || continue
+	[ "$(cat "$p/type")" = "Battery" ] || continue
+	BAT=$(basename "$p")
+	break
+done
+[ -n "$BAT" ] || exit 1
+
+TRIG="$BAT-charging-orange-full-green"
+
+# wait until the LED and the trigger are both registered
+i=0
+while [ "$i" -lt 60 ]; do
+	if [ -e "$LED/trigger" ] && grep -qw "$TRIG" "$LED/trigger"; then
+		break
+	fi
+	i=$((i + 1))
+	sleep 0.5
+done
+[ -e "$LED/trigger" ] || exit 1
+grep -qw "$TRIG" "$LED/trigger" || exit 1
+
+mkdir -p "$RUN"
+exec 9>"$LOCK"
+flock -w 10 9 || exit 0
+
+cur=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$LED/trigger")
+case "$cur" in
+	""|none|"$TRIG")
+		echo "$TRIG" > "$LED/trigger"
+		;;
+	*)
+		# somebody else (a claim) owns the LED right now; leave it alone
+		exit 0
+		;;
+esac

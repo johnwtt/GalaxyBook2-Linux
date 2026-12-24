@@ -1,0 +1,16 @@
+[Unit]
+Description=W737 (Galaxy Book2) status LED daemon
+Documentation=file:/usr/share/doc/gb2-hw/README.w737-led
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/w737-led-statusd
+RuntimeDirectory=w737-led
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=2
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

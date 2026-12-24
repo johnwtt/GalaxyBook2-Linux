@@ -1,0 +1,59 @@
+#!/bin/sh
+# Take exclusive control of the Galaxy Book2 status LED.
+#
+# The kernel power-supply trigger normally drives the LED.  This helper saves
+# the active trigger, detaches it (writes "none"), lets the command use the
+# LED, and restores the trigger on exit.  While it runs it also holds
+# /run/gb2-led/led.lock, so the boot helper (gb2-led-kernel) and other
+# claimants do not fight over the LED.
+#
+# Examples:
+#   gb2-led-claim -t 60                     hold the LED for 60 s
+#   gb2-led-claim gb2-led-rainbow 30       run the rainbow for 30 s
+#   gb2-led-claim sh -c 'echo "255 0 0" > /sys/class/leds/rgb:status/multi_intensity'
+#
+set -e
+
+LED=/sys/class/leds/rgb:status
+RUN=/run/gb2-led
+LOCK=$RUN/led.lock
+
+usage() {
+	echo "usage: $0 -t SECONDS | $0 COMMAND [ARGS...]" >&2
+	echo "  detaches the kernel LED trigger, runs the command, restores it" >&2
+}
+
+[ $# -ge 1 ] || { usage; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
+
+mkdir -p "$RUN"
+exec 9>"$LOCK"
+flock 9
+
+saved=""
+if [ -e "$LED/trigger" ]; then
+	saved=$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$LED/trigger")
+	[ -n "$saved" ] || saved=none
+	if [ "$saved" != "none" ]; then
+		echo none > "$LED/trigger"
+	fi
+fi
+
+restore() {
+	if [ -n "$saved" ] && [ -e "$LED/trigger" ]; then
+		echo "$saved" > "$LED/trigger" 2>/dev/null || true
+	fi
+}
+trap 'rc=$?; restore; exit $rc' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [ "$1" = "-t" ]; then
+	[ $# -ge 2 ] || { usage; exit 1; }
+	shift
+	sleep "$1"
+else
+	GB2_LED_CLAIMED=1
+	export GB2_LED_CLAIMED
+	"$@"
+fi

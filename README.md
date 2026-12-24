@@ -16,6 +16,7 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 - `gb2-ipa-1.0/` — Qualcomm IPA cellular data path driver patches for W737.
 - `qsee-listener-0.1/` — Kernel char device (`/dev/qsee_listener`) bridging Qualcomm QSEE TA listener requests to userspace.
 - `gb2-egisfp-0.1/` — Egis ET510 TrustZone fingerprint char device (`/dev/egisfp`).
+- `gb2-led-1.0/` — Kinetic KTD2026 RGB status LED (`leds-ktd202x`) with a 0..255 brightness remap.
 - `gb2-qseecom-1.0/` & `gb2-qseecom-tee-0.1/` — Experimental `qcom_qseecom` / `uefisecapp` modules.
 
 ### `patches/` — Kernel & Userspace Patches
@@ -36,3 +37,4 @@ Open-source Linux hardware enablement modules, kernel patches, devicetree source
 - `qsee-supplicant/` — Userspace QSEE listener daemon (`qsee-supplicant-egis`) handling RPMB routing, GPFS, and FS callbacks for `egisfp64.mbn`.
 - `libfprint-egistz/` — `libfprint` 1.94.9 driver for Egis ET510 WBF (`egistz.c`, `egistz.h`).
 - `systemd/` & `scripts/` — `gb2-fp.service`, `qsee-supplicant-egis.service`, `fprintd` drop-in, and build/install helpers.
+- `led/` — KTD2026 status LED trigger helper, `gb2-led-claim`/`gb2-led-rainbow`/`gb2-led-check`, and the vendor-DTB patcher.

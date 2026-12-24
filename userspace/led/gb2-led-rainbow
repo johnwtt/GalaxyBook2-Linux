@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""
+Rainbow on the Samsung Galaxy Book2 side status LED (KTD2026).
+
+The LED is the mainline multi-led device /sys/class/leds/rgb:status
+(multi_intensity, 0..255 after the driver remap).
+
+When the kernel power-supply trigger is active, the script detaches it for
+the duration of the rainbow and restores it on exit.  Under gb2-led-claim
+(GB2_LED_CLAIMED=1) the trigger and the lock are already handled by the
+parent, so nothing is detached twice.
+
+Usage:
+    sudo gb2-led-rainbow [seconds] [fps] [max]
+        seconds  0 = forever (Ctrl-C to stop), default 10
+        fps      default 30
+        max      peak channel value 0..max_brightness, default 140
+
+Examples:
+    sudo gb2-led-rainbow            # 10-second demo
+    sudo gb2-led-rainbow 0          # endless rainbow
+    sudo gb2-led-rainbow 3 30 220   # quick and bright
+"""
+import colorsys
+import fcntl
+import os
+import re
+import signal
+import sys
+import time
+
+RUN_DIR = "/run/gb2-led"
+LOCK_PATH = os.path.join(RUN_DIR, "led.lock")
+MULTI = "/sys/class/leds/rgb:status"
+TRIGGER = os.path.join(MULTI, "trigger")
+DEFAULT_MAX = 255
+
+
+def active_trigger():
+    try:
+        with open(TRIGGER) as f:
+            m = re.search(r'\[([^\]]+)\]', f.read())
+            return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def write_trigger(name):
+    try:
+        with open(TRIGGER, "w") as f:
+            f.write(name)
+    except OSError:
+        pass
+
+
+class Led:
+    def __init__(self):
+        self.max = DEFAULT_MAX
+
+    def detect(self):
+        if not os.path.exists(os.path.join(MULTI, "brightness")):
+            sys.exit("no rgb:status LED found (is the driver loaded?)")
+        try:
+            with open(os.path.join(MULTI, "max_brightness")) as f:
+                self.max = int(f.read())
+        except (OSError, ValueError):
+            self.max = DEFAULT_MAX
+        self._write(os.path.join(MULTI, "brightness"), self.max)
+
+    @staticmethod
+    def _write(path, value):
+        with open(path, "w") as f:
+            f.write(str(value))
+
+    def set(self, rgb):
+        rgb = tuple(max(0, min(self.max, int(c))) for c in rgb)
+        self._write(os.path.join(MULTI, "multi_intensity"),
+                    "%d %d %d" % rgb)
+
+    def off(self):
+        self.set((0, 0, 0))
+
+
+def main():
+    duration = float(sys.argv[1]) if len(sys.argv) > 1 else 10.0
+    fps = max(1.0, float(sys.argv[2]) if len(sys.argv) > 2 else 30.0)
+    peak = int(sys.argv[3]) if len(sys.argv) > 3 else 140
+
+    led = Led()
+    led.detect()
+    peak = max(0, min(led.max, peak))
+
+    lock_fd = None
+    saved_trigger = None
+    if not os.environ.get("GB2_LED_CLAIMED"):
+        os.makedirs(RUN_DIR, exist_ok=True)
+        lock_fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        saved_trigger = active_trigger()
+        if saved_trigger and saved_trigger != "none":
+            write_trigger("none")
+
+    # 6 s per full hue circle
+    cycle = 6.0
+    start = time.monotonic()
+    frame = 1.0 / fps
+    stop = {"now": False}
+
+    def handler(_signum, _frame):
+        stop["now"] = True
+
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+
+    try:
+        while not stop["now"]:
+            t = time.monotonic() - start
+            if duration > 0 and t >= duration:
+                break
+            hue = (t % cycle) / cycle
+            r, g, b = colorsys.hsv_to_rgb(hue, 1.0, 1.0)
+            led.set(tuple(int((c ** 2.2) * peak + 0.5) for c in (r, g, b)))
+            time.sleep(frame)
+    finally:
+        led.off()
+        if lock_fd is not None:
+            if saved_trigger and os.path.exists(TRIGGER):
+                write_trigger(saved_trigger)
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+
+
+if __name__ == "__main__":
+    main()
